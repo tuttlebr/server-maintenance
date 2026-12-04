@@ -4,9 +4,9 @@
     that: ansible_facts.os_family == 'Debian'
     fail_msg: "APT updates require a Debian or Ubuntu device."
 
-- name: Simulate apt updates without removing packages
+- name: Simulate the full apt update plan
   ansible.builtin.command:
-    argv: [apt-get, --simulate, --no-remove, --no-install-recommends, dist-upgrade]
+    argv: [apt-get, --simulate, --no-install-recommends, dist-upgrade]
   environment:
     LC_ALL: C
   changed_when: false
@@ -14,9 +14,10 @@
 
 - name: Normalize package names and candidate versions
   ansible.builtin.set_fact:
-    fleet_package_changes: "{{ fleet_apt_plan.stdout_lines | select('match', '^Inst ') | list | sort }}"
+    fleet_package_changes: "{{ fleet_apt_plan.stdout_lines | select('match', '^(Inst|Remv) ') | list | sort }}"
+    fleet_package_removals: "{{ fleet_apt_plan.stdout_lines | select('match', '^Remv ') | map('regex_replace', '^Remv ([^ ]+).*$', '\\1') | list | sort }}"
     fleet_package_targets: "{{ fleet_apt_plan.stdout_lines | select('match', '^Inst ') | map('regex_replace', '^Inst ([^ ]+)(?: \\[[^\\]]+\\])? \\(([^ ]+).*$', '\\1=\\2') | list | sort }}"
 
 - name: Fingerprint exact package versions
   ansible.builtin.set_fact:
-    fleet_package_fingerprint: "{{ ('apt:' ~ (fleet_package_targets | to_json)) | hash('sha256') }}"
+    fleet_package_fingerprint: "{{ ('apt:' ~ ({'targets': fleet_package_targets, 'removals': fleet_package_removals} | to_json)) | hash('sha256') }}"

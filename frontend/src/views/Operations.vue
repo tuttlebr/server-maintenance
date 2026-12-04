@@ -115,7 +115,7 @@ import {visibleStorageOutcomes} from '../utils/storage.js';
 import { createRequestKey, getDevices, getOperations, runOperation, getJobs, getJob, getJobProgress } from '../api.js';
 import { parseDeviceIds } from '../utils/fleetOverview.js';
 import { formatLongTime } from '../utils/time.js';
-import { SCAN, IP_CHECK, READINESS, needsScan, CHECK, INSTALL, CLEANUP, REBOOT, STORAGE, GPU, REACHY_RESTART, PLAYBOOKS, ACTION_IDS, ACTIVE, namesFor, sameTargets, validPackageCheck, blockers, packageCount, statusLabel, updateLabel } from '../utils/maintenance.js';
+import { SCAN, IP_CHECK, READINESS, needsScan, CHECK, INSTALL, CLEANUP, REBOOT, STORAGE, GPU, REACHY_RESTART, PLAYBOOKS, ACTION_IDS, ACTIVE, namesFor, sameTargets, validPackageCheck, requiresPackageRemoval, blockers, packageCount, statusLabel, updateLabel } from '../utils/maintenance.js';
 
 
 const actions = [
@@ -182,6 +182,7 @@ const jobHeadline = computed(() => {
   if (jobActive.value) return job.value.status === 'pending' ? 'Waiting to start…' : ['checking_health','checking_facts'].includes(job.value.phase) ? 'Checking device health' : 'Operation in progress';
   if (job.value.phase === 'health_check_failed') return 'Device health check failed';
   if (job.value.status !== 'success') return job.value.status === 'partial' ? 'Some devices need attention' : 'This operation needs attention';
+  if (job.value.playbook === 'package_preview.yml' && requiresPackageRemoval(job.value)) return 'Package removals require review';
   if (job.value.playbook === 'package_preview.yml') return packageCount(job.value) ? `${packageCount(job.value)} package ${packageCount(job.value) === 1 ? "update" : "updates"} available` : 'All packages are up to date';
   return jobAction.value?.completed || 'Operation completed';
 });

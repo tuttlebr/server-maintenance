@@ -11,6 +11,11 @@
     - name: Recompute the proposed transaction before changing the host
       ansible.builtin.include_tasks: tasks/package_plan.yml
 
+    - name: Require an update plan without package removals
+      ansible.builtin.assert:
+        that: fleet_package_removals | length == 0
+        fail_msg: "Installation blocked: the apt plan requires package removals: {{ fleet_package_removals | join(', ') }}. Review the package transition before installing. No packages were installed."
+
     - name: Require a matching reviewed package preview
       ansible.builtin.assert:
         that:

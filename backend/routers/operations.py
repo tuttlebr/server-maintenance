@@ -161,7 +161,12 @@ def _approved_package_plans(db, preview_job_id, devices):
         observed = observed.replace(tzinfo=timezone.utc)
     if not observed or (datetime.now(timezone.utc) - observed).total_seconds() > 1800:
         raise HTTPException(status_code=409, detail="The package check expired. Check for updates again (valid for 30 minutes)")
-    plans = {r["hostname"]: r["fingerprint"] for r in get_job_results(preview.job_id) if r["report_type"] == "packages" and re.fullmatch(r"[a-f0-9]{64}", r.get("fingerprint", ""))}
+    reports = [r for r in get_job_results(preview.job_id) if r["report_type"] == "packages"]
+    blocked = [r["hostname"] for r in reports if r.get("removals") or r.get("removal_count")
+               or any(line.startswith("Remv ") for line in r.get("changes", []))]
+    if blocked:
+        raise HTTPException(status_code=409, detail=f"Installation blocked: the apt plan requires package removals on {', '.join(blocked)}. Review the package transition before installing.")
+    plans = {r["hostname"]: r["fingerprint"] for r in reports if re.fullmatch(r"[a-f0-9]{64}", r.get("fingerprint", ""))}
     if set(plans) != targets:
         raise HTTPException(status_code=409, detail="The package check is incomplete. Check for updates again")
     return plans

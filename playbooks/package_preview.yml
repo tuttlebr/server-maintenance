@@ -30,4 +30,4 @@
       ansible.builtin.include_tasks: tasks/save_operation_report.yml
       vars:
         fleet_report_name: packages
-        fleet_report: "{{ {'schema_version': 1, 'report_type': 'packages', 'hostname': inventory_hostname, 'family': ansible_facts.os_family, 'changes': fleet_package_changes, 'package_count': fleet_package_targets | length, 'fingerprint': fleet_package_fingerprint} }}"
+        fleet_report: "{{ {'schema_version': 1, 'report_type': 'packages', 'hostname': inventory_hostname, 'family': ansible_facts.os_family, 'changes': fleet_package_changes, 'removals': fleet_package_removals, 'removal_count': fleet_package_removals | length, 'plan': fleet_apt_plan.stdout_lines, 'package_count': fleet_package_targets | length, 'fingerprint': fleet_package_fingerprint} }}"

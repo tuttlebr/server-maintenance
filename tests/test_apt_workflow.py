@@ -20,10 +20,15 @@ def apt_host(tmp_path):
     bin_dir = tmp_path / 'bin'; bin_dir.mkdir()
     log = tmp_path / 'calls.jsonl'
     script = '''#!PYTHON
-import json, pathlib, sys
+import json, os, pathlib, sys
 name = pathlib.Path(sys.argv[0]).name
 with open(LOG, 'a') as f: f.write(json.dumps([name, *sys.argv[1:]]) + '\\n')
 if name == 'apt-get' and '--simulate' in sys.argv:
+ if os.environ.get('FLEET_TEST_REMOVAL'):
+  if '--no-remove' in sys.argv:
+   print('E: Packages need to be removed but remove is disabled.', file=sys.stderr)
+   sys.exit(100)
+  print('Remv nvidia-firmware-580-580.178.04 [580.178.04]')
  print('Inst curl [1.0] (2.0 Ubuntu [amd64])')
  print('Inst libssl3:amd64 [3.0] (3.1 Ubuntu [amd64])')
  print('Conf curl (2.0 Ubuntu [amd64])')
@@ -76,3 +81,39 @@ def test_drift_fails_before_mutation_marker_or_install(apt_host):
     assert 'No packages were installed' in result.stdout
     assert not (directory/'execution_localhost.json').exists()
     assert not any('install' in json.loads(line) for line in log.read_text().splitlines())
+
+
+def test_removal_plan_is_visible_but_install_stops_before_mutation(apt_host, monkeypatch):
+    run, log = apt_host
+    result, directory = run('package_preview.yml')
+    assert result.returncode == 0, result.stdout + result.stderr
+    original = json.loads((directory/'packages_localhost.json').read_text())
+    monkeypatch.setenv('FLEET_TEST_REMOVAL', '1')
+    # Reproduce the reported apt failure with the former preview flags.
+    apt = log.parent/'bin'/'apt-get'
+    old = subprocess.run([str(apt), '--simulate', '--no-remove', '--no-install-recommends', 'dist-upgrade'], capture_output=True, text=True)
+    assert old.returncode == 100
+    assert 'Packages need to be removed' in old.stderr
+    result, directory = run('package_preview.yml')
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads((directory/'packages_localhost.json').read_text())
+    assert report['removals'] == ['nvidia-firmware-580-580.178.04']
+    assert report['removal_count'] == 1
+    assert 'Remv nvidia-firmware-580-580.178.04 [580.178.04]' in report['changes']
+    assert report['plan']
+    assert report['fingerprint'] != original['fingerprint']
+    for fingerprint in (original['fingerprint'], report['fingerprint']):
+        result, directory = run('system_update.yml', {'fleet_approved_package_plans': {'localhost': fingerprint}})
+        assert result.returncode != 0
+        assert 'Installation blocked' in result.stdout
+        assert not (directory/'execution_localhost.json').exists()
+    assert not any('install' in json.loads(line) for line in log.read_text().splitlines())
+
+
+def test_real_apt_failure_still_fails_preview(apt_host):
+    run, log = apt_host
+    apt = log.parent/'bin'/'apt-get'
+    apt.write_text('#!/bin/sh\nif [ "$1" = "--simulate" ]; then exit 100; fi\n')
+    result, directory = run('package_preview.yml')
+    assert result.returncode != 0
+    assert not (directory/'packages_localhost.json').exists()

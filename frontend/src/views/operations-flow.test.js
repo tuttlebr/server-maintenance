@@ -485,3 +485,15 @@ test('a restored package preview keeps vanished targets visible until explicitly
   assert.deepEqual(posts[0].body.device_ids, [1]);
  } finally { view.app.unmount(); }
 });
+
+test('removal preview shows firmware and blocks install review', async () => {
+ const removalJob = {...checkJob, result_artifacts:[{...checkJob.result_artifacts[0], removals:['nvidia-firmware-580-580.178.04'], removal_count:1}]};
+ const view = await mount({devices:'1', preview:'check-id'}, false, false, 'complete', [], false, removalJob);
+ try {
+  assert.match(text(view.root), /Package removals require review/);
+  assert.match(text(view.root), /Installation blocked/);
+  assert.match(text(view.root), /nvidia-firmware-580-580.178.04/);
+  assert.equal(find(view.root, n => n.tag === 'button' && text(n) === 'Install 1 update'), undefined);
+  assert.equal(view.calls.filter(c => c.options.method === 'POST').length, 0);
+ } finally { view.app.unmount(); }
+});

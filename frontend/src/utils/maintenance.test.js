@@ -19,3 +19,10 @@ test('ineligible and deleted devices remain explicit blockers',()=>{
  assert.deepEqual(blockers(operation,[1,2,9],devices),[{id:2,name:'Node 2',reason:'Needs SSH'},{id:9,name:'Device #9',reason:'This device is no longer available.'}]);
  assert.deepEqual(blockers(operation,[],devices),[]);
 });
+
+test('a successful preview requiring removal cannot authorize installation', () => {
+ for (const fields of [{removals:['nvidia-firmware-580-580.178.04']}, {removal_count:1}, {changes:['Remv nvidia-firmware-580-580.178.04 [580.178.04]']}]) {
+  const result_artifacts = preview.result_artifacts.map(report => ({...report, ...fields}));
+  assert.equal(validPackageCheck({...preview, result_artifacts}, devices, now), false);
+ }
+});

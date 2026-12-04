@@ -143,7 +143,8 @@ workflow:
       confirmations, and active-job reservations; never silently drop an
       incompatible device. Explain concrete disruption when recommending changes.
     - Apt installation requires a successful package check on the exact devices
-      within 30 minutes and confirmation. Reboots are separate. Multi-node installs
+      within 30 minutes and confirmation. Checks show proposed package removals;
+      installation is blocked when removals are required. Reboots are separate. Multi-node installs
       and reboots default to parallel execution and offer rolling batches.
       Install, cleanup, and account changes check pending recovery automatically
       within the job. No manual Verify step or node draining is required.

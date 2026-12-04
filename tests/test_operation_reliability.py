@@ -161,6 +161,13 @@ def test_package_approval_exact_scope_age_and_complete_results(database, tmp_pat
         assert _approved_package_plans(db, preview.job_id, [one]) == {'node-01':'a'*64}
         with pytest.raises(HTTPException, match='exact devices'):
             _approved_package_plans(db, preview.job_id, [one,two])
+        for removal_fields in ({'removals': ['nvidia-firmware-580-580.178.04']},
+                               {'removal_count': 1},
+                               {'changes': ['Remv nvidia-firmware-580-580.178.04 [580.178.04]']}):
+            (directory/'packages.json').write_text(json.dumps({**report, **removal_fields}))
+            with pytest.raises(HTTPException, match='requires package removals'):
+                _approved_package_plans(db, preview.job_id, [one])
+        (directory/'packages.json').write_text(json.dumps(report))
         preview.finished_at = datetime.now(timezone.utc)-timedelta(minutes=31)
         with pytest.raises(HTTPException, match='expired'):
             _approved_package_plans(db, preview.job_id, [one])

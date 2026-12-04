@@ -22,6 +22,7 @@ PREFLIGHT_TASKS = {
         "Pin the exact proposed package versions",
         "Require apt on a Debian family device",
         "Simulate apt updates without removing packages",
+        "Simulate the full apt update plan", "Require an update plan without package removals",
         "Normalize package names and candidate versions", "Fingerprint exact package versions",
         "Require a matching reviewed package preview",
     },
