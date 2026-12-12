@@ -4,6 +4,19 @@ These lessons come from source, regression tests, and bounded runtime reviews.
 Their verification levels distinguish synthetic regressions from live evidence.
 Recheck their applicability before using them.
 
+## L009: Separate model check exits from service startup errors
+
+- When Make exits after the reranker, check the final failure list and terminal
+  output first. The loop continues after earlier failures. Compose service logs
+  omit exec output. If still retained, match Docker exec_create and exec_die
+  events by exec ID for exit codes.
+- `scripts/start.sh::test_endpoints` and `tests/test_endpoint_targets.py`
+  verify aggregation. `scripts/check_model_endpoint.py::reranker` contacts
+  the model independently of the NAT server. Verify server readiness separately
+  after a Milvus disconnect. Live checks passed after recovery, leaving the
+  original failed check unknown. Revisit if checks move into the server or
+  their output is persisted.
+
 ## L008: Check when optional tools open their connections
 
 - NAT 1.9 builds MCP groups before serving chat. A terminated Dynamo documentation

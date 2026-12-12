@@ -113,6 +113,7 @@ gates. The baseline is Python 3.12, Node 22, and Rust 1.85 or newer.
 | Python/Ansible behavior | `bash scripts/check-backend.sh` (accepts pytest paths/options; requires Ansible so integration cases cannot silently disappear) |
 | Frontend behavior/build | `npm --prefix frontend test` and `npm --prefix frontend run build` |
 | Rust ingestion | `cargo test --locked --manifest-path tools/dgx-doc-ingester/Cargo.toml`; CI also tests Rust 1.85.0 |
+| Startup checks | `pytest tests/test_endpoint_targets.py` isolates both Make targets. `make test` sends synthetic requests to live providers and summarizes failures. |
 | Local aggregate | `make check` runs all-file hooks, backend, frontend tests/build and Rust tests |
 | Changed-file hygiene | `.venv/bin/pre-commit run --files <changed-files>`; include new untracked files explicitly |
 | Push parity | `pre-commit run --all-files --hook-stage pre-push` |

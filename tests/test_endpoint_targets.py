@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize("target", ["start", "test"])
-@pytest.mark.parametrize("failed_endpoint", ["", "embeddings"])
+@pytest.mark.parametrize("failed_endpoint", ["", "embeddings", "reranker", "embeddings reranker"])
 def test_endpoint_targets_run_every_check_and_propagate_failure(tmp_path, target, failed_endpoint):
     scripts = tmp_path / "scripts"
     scripts.mkdir()
@@ -28,7 +28,7 @@ compose() {
     if [[ "$1" != exec ]]; then echo "$*"; return 0; fi
     [[ "$2 $4 $5" == '-T python -' ]] || return 2
     echo "probe $3 $6"
-    [[ "$6" != "$FAILED_ENDPOINT" ]]
+    [[ " $FAILED_ENDPOINT " != *" $6 "* ]]
 }
 """
     script.write_text(source.replace(dispatch, stubs + dispatch))
@@ -41,6 +41,11 @@ compose() {
     probes = [line for line in lines if line.startswith("probe ")]
     assert probes == ["probe web embeddings", "probe web parser", "probe nat reranker"]
     assert (result.returncode == 0) == (not failed_endpoint)
+    if failed_endpoint:
+        assert f"Failed model checks: {failed_endpoint}." in result.stderr
+        assert "make test" in result.stderr
+    else:
+        assert "Failed model checks" not in result.stderr
     ready = "[fleet] Fleet Manager is ready."
     assert (ready in lines) == (target == "start" and not failed_endpoint)
     if target == "start":

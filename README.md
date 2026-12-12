@@ -50,7 +50,9 @@ make test          # Repeat the live model endpoint checks in the running contai
 
 `make start` runs the same checks before reporting ready. Using synthetic inputs and the running containers' settings, `web` verifies an embedding vector (including `EMBED_DIM` when set) and reads a known phrase from an image. `nat` verifies that the reranker ranks the relevant passage first.
 
-Each check reports `PASS`, `FAIL`, or `SKIP`. An empty effective URL skips that endpoint. Both commands run all checks and exit nonzero on failure. The containers stay up for diagnosis.
+Each check reports `PASS`, `FAIL`, or `SKIP`. An empty effective URL skips that endpoint. Both commands run all checks, list failed checks by name at the end, and exit nonzero if any failed. The reranker always runs last. The containers stay up for diagnosis.
+
+Check the terminal output for the individual failure details. These checks run via `docker compose exec`, so their output does not appear in service logs. Run `make test` to repeat them without restarting services or syncing hosts. If NAT restarted during the check, inspect `docker compose logs --since 15m nat milvus etcd` for startup failures. A passing reranker check verifies the model request independently of NAT server readiness.
 
 Host sync is idempotent: matching existing devices are skipped. A new SSH device is enrolled only when its discovered Ed25519 fingerprint is already trusted by Fleet Manager, matches the verified `.fleet-ssh/known_hosts` seed, or matches an optional `ssh_fingerprint` column in `hosts.csv`. Verify fingerprints through an independent channel before adding them. Startup never accepts an unverified `ssh-keyscan` result on first sight. Fingerprint pins are checked when creating missing devices; existing devices continue to use Fleet Manager's persistent strict host-key trust.
 

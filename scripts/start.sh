@@ -381,16 +381,19 @@ compose() {
 }
 
 test_endpoints() {
-    local endpoint service failed=0
+    local endpoint service
+    local -a failed=()
     for endpoint in embeddings parser reranker; do
         service=web
         if [[ "$endpoint" == reranker ]]; then
             service=nat
         fi
         log "Testing $endpoint from $service."
-        compose exec -T "$service" python - "$endpoint" <"$SCRIPT_DIR/check_model_endpoint.py" || failed=1
+        compose exec -T "$service" python - "$endpoint" <"$SCRIPT_DIR/check_model_endpoint.py" || failed+=("$endpoint")
     done
-    return "$failed"
+    if (( ${#failed[@]} )); then
+        die "Failed model checks: ${failed[*]}. See the output above for details. Rerun with 'make test'."
+    fi
 }
 
 sync_hosts() {

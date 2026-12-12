@@ -9,67 +9,41 @@
     "web": "2026-11-22T17:52:50.546050Z"
   },
   "last_run": {
-    "at": "2026-11-22T18:03:57.440673Z",
-    "starting_head": "2296341364f1b254e7558799de51b26890d3a459",
+    "at": "2026-12-12T15:36:59.705282Z",
+    "starting_head": "d28e6bd7318377d07263d48b858ab7d05daa5003",
     "branch": "main",
-    "scope": "Operator-facing Ansible selection, pre-maintenance observations, rolling execution, and job evidence. Accounted for 39 unique paths in ee78df2..2296341, including prior model/startup/upload changes and DGX recovery. Incremental review.",
-    "status": "complete",
-    "status_reason": "Requested improvements verified locally. Live activation, remote devices and independent indexer follow-ups remain open.",
+    "scope": "Startup and model check diagnosis only. Git and service cursors retained.",
+    "status": "partial",
+    "status_reason": "Milvus lost etcd leases and NAT failed initialization. Both recovered. Original check output and exec events unavailable.",
     "dirty_worktree_coverage": {
       "initial": [],
-      "reviewed": "Clean starting tree. Examined all new local changes, including untracked playbook, collector, component and tests. Security and SSH configurations preserved."
+      "reviewed": "Clean tree at start. Reviewed startup, tests, README and review notes."
     },
     "fixed_findings": [
-      "No UI control for existing Ansible batches on multi-host apt installs and reboots.",
-      "Catalog and confirmation hid eligibility, inventory names, and targets filtered from view. Restored previews could silently lose removed devices.",
-      "No standalone read-only pre-maintenance readiness report in Operations.",
-      "Activity target/time filters searched only one page, and an exact full page offered an empty following page.",
-      "Multi-stage jobs could save a preflight recap for the requested action, report successful hosts on uncertain exits, or apply unverified follow-up scan artifacts."
+      "Make now lists failed checks after running all three."
     ],
     "checks": [
       {
-        "command": "bash scripts/check-backend.sh (isolated source snapshot without operator .env)",
+        "command": "make test before edit and NAT OpenAPI",
         "status": "passed",
-        "result": "707 passed, 113 subtests, one Starlette deprecation warning. Includes local real-Ansible execution against synthetic inventory."
+        "result": "Three live checks passed and HTTP 200."
       },
       {
-        "command": "npm --prefix frontend test and npm --prefix frontend run build",
+        "command": "pytest tests/test_endpoint_targets.py, bash -n, Compose config, diff check and quick_validate",
         "status": "passed",
-        "result": "110 tests, production build. Synthetic desktop/mobile Chrome interactions and screenshots for Operations and Activity."
-      },
-      {
-        "command": "ansible-playbook --syntax-check for all 32 playbooks; ansible-lint --offline --profile min playbooks",
-        "status": "passed",
-        "result": "All syntax checks passed. Lint reported zero failures or warnings."
-      },
-      {
-        "command": "NAT 1.9 offline config schema and registered retriever fixtures",
-        "status": "passed",
-        "result": "Prompt preserved with reranking/Kubernetes disabled or enabled. Two registered-retriever tests passed. No external providers contacted."
-      },
-      {
-        "command": "Changed-file pre-commit, git diff --check, Compose config, compileall, skill metadata/links and collector tests",
-        "status": "passed",
-        "result": "Hygiene checks passed. Both skill packages valid, relative links resolve, 11 collector tests passed."
-      },
-      {
-        "command": "cargo test --offline --locked --manifest-path tools/dgx-doc-ingester/Cargo.toml",
-        "status": "unavailable",
-        "result": "Cargo unavailable on PATH. Rust source and dependencies unchanged. Existing executable used only to reproduce the explicit empty credential override with synthetic inputs."
+        "result": "8 passed after six failures before fix."
       }
     ],
     "documentation": [
-      "README and fleet-manager-ui.md cover catalog search, readiness thresholds, target review, rolling execution, and history filters. README corrects the embedding template selection and documents explicit blank overrides.",
-      "Updated only workflow.system_prompt in nat/config.yml to reflect readiness and rolling batches. 590 to 592 words, 4154 to 4178 characters. NAT needs reload for this prompt. Direct fallback reads the mount on request."
+      "README troubleshooting and guide validation map."
     ],
     "learning": [
-      "Expanded L006 with multi-stage recap and follow-up scan verification. Mapped readiness, batches and Activity filtering in repository-guide.md. Existing review collection and workflow instructions cover these changes."
+      "L009 distinguishes terminal checks from server readiness. Existing review workflow sufficient."
     ],
     "limits": [
-      "Existing Compose services inspected read-only. No deployment, real fleet operations, provider inference, re-indexing or credential changes. No application-quorum check is implied by Ansible batch size.",
-      "Source and bounded logs reviewed, not a full audit of prior history or continuous runtime monitoring. Dependency audits and Rust build were outside the verified gates."
+      "Collector required Python 3.12. Branch confirmed separately. Samples capped at 24h, NAT line cap, proxy empty. No stack restart or fleet operations."
     ],
-    "evidence_path": "data/skill-reviews/20261122T175250Z-ec4cah7g"
+    "evidence_path": "data/skill-reviews/20261212T153446Z-wa19x91m"
   },
   "pending_work": [
     {
@@ -101,6 +75,12 @@
       "summary": "In a synthetic process environment, explicitly empty EMBED_API_KEY shadows a populated AI_HELPER_API_KEY in the Rust ingester. Web Context can pass this empty value despite its precheck accepting the fallback. README documents omitting the blank assignment. Separate from prior provider reachability.",
       "evidence": "tools/dgx-doc-ingester/src/main.rs::AppConfig::from_env; backend/services/docs_indexer.py::_ingester_env; data/skill-reviews/20261122T175250Z-ec4cah7g/ledger.md",
       "next_check": "In a scoped indexer change, align fallback handling for empty overrides and test both the standalone CLI and web-launched process with synthetic settings."
+    },
+    {
+      "id": "STARTUP-MILVUS-LEASE",
+      "summary": "Transient lease loss and NAT restart. Original Make exit unconfirmed. Embedding probe passed after recovery, historical index coverage remains unverified.",
+      "evidence": "data/skill-reviews/20261212T153446Z-wa19x91m/ledger.md",
+      "next_check": "On recurrence capture Make summary and correlate etcd latency and Milvus lease errors with host load."
     }
   ],
   "baseline_scope": {
