@@ -11,9 +11,9 @@
     - name: Recompute the proposed transaction before changing the host
       ansible.builtin.include_tasks: tasks/package_plan.yml
 
-    - name: Require an update plan without package removals
+    - name: Require approval for package removals
       ansible.builtin.assert:
-        that: fleet_package_removals | length == 0
+        that: fleet_package_removals | length == 0 or (fleet_allow_package_removals | default(false) | bool)
         fail_msg: "Installation blocked: the apt plan requires package removals: {{ fleet_package_removals | join(', ') }}. Review the package transition before installing. No packages were installed."
 
     - name: Require a matching reviewed package preview
@@ -24,8 +24,23 @@
           - fleet_package_fingerprint == fleet_approved_package_plans[inventory_hostname]
         fail_msg: "Available packages changed since the check. No packages were installed. Check for apt updates again."
 
-    - name: Install available updates
-      when: fleet_package_targets | length > 0
+    - name: Prepare the exact approved transaction
+      ansible.builtin.set_fact:
+        fleet_package_install_args: "{{ fleet_package_targets + (fleet_package_removals | map('regex_replace', '$', '-') | list) }}"
+
+    - name: Simulate the exact install and removal arguments
+      ansible.builtin.include_tasks: tasks/package_plan.yml
+      vars:
+        fleet_package_plan_argv: "{{ ['apt-get', '--simulate', '--no-install-recommends', 'install'] + fleet_package_install_args }}"
+      when: fleet_package_install_args | length > 0
+
+    - name: Reject additional changes from the exact transaction
+      ansible.builtin.assert:
+        that: fleet_package_fingerprint == fleet_approved_package_plans[inventory_hostname]
+        fail_msg: "The exact transaction differs from the approved preview. No packages were installed. Check for apt updates again."
+
+    - name: Install available updates and approved removals
+      when: fleet_package_install_args | length > 0
       block:
         - name: Record that package installation is about to begin
           ansible.builtin.include_tasks: tasks/save_operation_report.yml
@@ -35,7 +50,7 @@
 
         - name: Install the exact checked package versions
           ansible.builtin.command:
-            argv: "{{ ['apt-get', '-o', 'DPkg::Lock::Timeout=120', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold', '--assume-yes', '--no-remove', '--no-install-recommends', 'install'] + fleet_package_targets }}"
+            argv: "{{ ['apt-get', '-o', 'DPkg::Lock::Timeout=120', '-o', 'Dpkg::Options::=--force-confdef', '-o', 'Dpkg::Options::=--force-confold', '--assume-yes', '--no-install-recommends'] + ([] if fleet_package_removals | length > 0 else ['--no-remove']) + ['install'] + fleet_package_install_args }}"
           register: fleet_apt_install
           changed_when: true
 
@@ -54,6 +69,14 @@
           changed_when: false
           failed_when: fleet_installed_version.rc != 0 or fleet_installed_version.stdout != item.split('=', 1)[1]
 
+    - name: Verify approved packages were removed
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, '-f=${db:Status-Status}', "{{ item }}"]
+      loop: "{{ fleet_package_removals }}"
+      register: fleet_removed_status
+      changed_when: false
+      failed_when: fleet_removed_status.rc not in [0, 1] or (fleet_removed_status.rc == 0 and fleet_removed_status.stdout | trim not in ['not-installed', 'config-files'])
+
     - name: Check whether a reboot is required
       ansible.builtin.stat:
         path: /var/run/reboot-required
@@ -63,4 +86,4 @@
       ansible.builtin.include_tasks: tasks/save_operation_report.yml
       vars:
         fleet_report_name: apt_install
-        fleet_report: "{{ {'schema_version': 1, 'report_type': 'apt_install', 'hostname': inventory_hostname, 'package_count': fleet_package_targets | length, 'reboot_required': reboot_required_file.stat.exists, 'packages': fleet_package_targets} }}"
+        fleet_report: "{{ {'schema_version': 1, 'report_type': 'apt_install', 'hostname': inventory_hostname, 'package_count': fleet_package_targets | length, 'reboot_required': reboot_required_file.stat.exists, 'packages': fleet_package_targets, 'removals': fleet_package_removals, 'removal_count': fleet_package_removals | length} }}"

@@ -88,6 +88,8 @@ async def run_operation(
     operation = OPERATION_BY_ID.get(operation_id)
     if not operation:
         raise HTTPException(status_code=404, detail="Operation not found")
+    if payload.allow_package_removals and operation.id != "system.update":
+        raise HTTPException(status_code=400, detail="Package removal approval is only supported by apt installation")
     if payload.discovery_subnet and operation.id != SYSTEM_IP_CHECK:
         raise HTTPException(status_code=400, detail="A discovery subnet is only supported by Find current IP")
     if payload.batch_size is not None and not operation.supports_batch_size:
@@ -108,7 +110,8 @@ async def run_operation(
             if (previous.playbook != (operation.playbook or operation.id) or
                     set((previous.target_hosts or "").split(",")) != {d.hostname for d in devices} or
                     previous_vars.get("maintenance_batch_size") != payload.batch_size or
-                    previous.triggered_by != user or not same_preview or not same_subnet):
+                    previous.triggered_by != user or not same_preview or not same_subnet or
+                    bool(previous_vars.get("fleet_allow_package_removals")) != payload.allow_package_removals):
                 raise HTTPException(status_code=409, detail="Request key already used for a different operation")
             return {"job_id": previous.job_id, "detail": "Operation already accepted"}
 
@@ -125,7 +128,9 @@ async def run_operation(
 
     extra_vars = {}
     if operation.id == "system.update":
-        extra_vars["fleet_approved_package_plans"] = _approved_package_plans(db, payload.preview_job_id, devices)
+        extra_vars["fleet_approved_package_plans"] = _approved_package_plans(db, payload.preview_job_id, devices, payload.allow_package_removals)
+        if payload.allow_package_removals:
+            extra_vars["fleet_allow_package_removals"] = True
     elif operation.id == SYSTEM_IP_CHECK:
         extra_vars["ip_discovery_subnet"] = payload.discovery_subnet or ""
     if payload.batch_size is not None:
@@ -151,7 +156,7 @@ def _preview_matches_accepted(db, preview_job_id, values):
     return bool(plans) and plans == values.get("fleet_approved_package_plans")
 
 
-def _approved_package_plans(db, preview_job_id, devices):
+def _approved_package_plans(db, preview_job_id, devices, allow_package_removals=False):
     preview = db.query(Job).filter_by(job_id=preview_job_id).first() if preview_job_id else None
     targets = {device.hostname for device in devices}
     if not preview or preview.playbook != "package_preview.yml" or preview.status != "success" or set((preview.target_hosts or "").split(",")) != targets:
@@ -164,7 +169,7 @@ def _approved_package_plans(db, preview_job_id, devices):
     reports = [r for r in get_job_results(preview.job_id) if r["report_type"] == "packages"]
     blocked = [r["hostname"] for r in reports if r.get("removals") or r.get("removal_count")
                or any(line.startswith("Remv ") for line in r.get("changes", []))]
-    if blocked:
+    if blocked and not allow_package_removals:
         raise HTTPException(status_code=409, detail=f"Installation blocked: the apt plan requires package removals on {', '.join(blocked)}. Review the package transition before installing.")
     plans = {r["hostname"]: r["fingerprint"] for r in reports if re.fullmatch(r"[a-f0-9]{64}", r.get("fingerprint", ""))}
     if set(plans) != targets:

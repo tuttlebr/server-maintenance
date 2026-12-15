@@ -6,7 +6,7 @@
 
 - name: Simulate the full apt update plan
   ansible.builtin.command:
-    argv: [apt-get, --simulate, --no-install-recommends, dist-upgrade]
+    argv: "{{ fleet_package_plan_argv | default(['apt-get', '--simulate', '--no-install-recommends', 'dist-upgrade']) }}"
   environment:
     LC_ALL: C
   changed_when: false

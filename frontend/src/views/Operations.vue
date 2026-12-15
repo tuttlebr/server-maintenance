@@ -35,7 +35,7 @@
             <ul><li v-for="device in selectedDevices" :key="device.id">{{ device.name }} <code v-if="device.inventory_name !== device.name">{{ device.inventory_name }}</code></li></ul>
           </div>
           <p v-if="[INSTALL, CLEANUP].includes(confirmation.id) && selectedDevices.some(d => d.recovery_required)" class="muted">An earlier operation did not finish. We’ll check device health first, then continue automatically. If a device needs attention, this action stops before making changes.</p>
-          <template v-if="confirmation.id === INSTALL"><p>{{ packageCount(check) }} package {{ packageCount(check) === 1 ? 'update' : 'updates' }} across {{ selectedDevices.length }} {{ selectedDevices.length === 1 ? 'device' : 'devices' }}. Services may restart. No automatic reboot.</p><PackageResults :reports="check.result_artifacts" :devices="devices" /></template>
+          <template v-if="confirmation.id === INSTALL"><p>{{ packageCount(check) }} package {{ packageCount(check) === 1 ? 'update' : 'updates' }} across {{ selectedDevices.length }} {{ selectedDevices.length === 1 ? 'device' : 'devices' }}. Services may restart. No automatic reboot.</p><PackageResults :reports="check.result_artifacts" :devices="devices" /><label v-if="requiresPackageRemoval(check)" class="removal-approval"><input id="approve-package-removals" v-model="allowPackageRemovals" type="checkbox" /> Approve removal of the listed packages on the selected devices. Services or drivers may stop working.</label></template>
           <template v-else-if="confirmation.id === REBOOT"><p>Reboot every selected node, including nodes with pending health checks. Running work will be interrupted.</p><p class="muted">We’ll wait for each node to return over SSH and refresh its details.</p></template>
           <template v-else-if="confirmation.id === REACHY_RESTART"><p>Restart the daemon on the selected Reachy Mini devices. Connected apps are interrupted, and the robot may move during initialization.</p><p class="muted">Devices are handled one at a time. We’ll wait for the daemon to finish restarting and verify the robot backend is ready.</p></template>
           <template v-else><p>Remove unused images and build cache from Docker and containerd/nerdctl. Containers, volumes, and networks stay intact.</p><p class="muted">Removed images may need to be downloaded again. BuildKit cache is cleared when available.</p></template>
@@ -53,7 +53,7 @@
             </div>
             <p id="batch-summary" aria-live="polite" :class="batchSizeValid ? 'muted' : 'warning-text'">{{ rolloutSummary }}</p>
           </fieldset>
-          <div class="review-actions"><button class="btn btn-primary" :disabled="busy || loading || !!loadError || !!selectionBlockers.length || !batchSizeValid || (confirmation.id === INSTALL && !checkReady)" @click="confirmRun">{{ confirmation.id === INSTALL ? `Install ${updateLabel(packageCount(check))}` : confirmation.id === REBOOT ? 'Reboot now' : confirmation.id === REACHY_RESTART ? 'Restart daemon' : 'Clear cache' }}</button><button class="btn btn-ghost" @click="confirmation = null">Cancel</button></div>
+          <div class="review-actions"><button class="btn btn-primary" :disabled="busy || loading || !!loadError || !!selectionBlockers.length || !batchSizeValid || (confirmation.id === INSTALL && (!checkReady || removalApprovalRequired))" @click="confirmRun">{{ confirmation.id === INSTALL ? requiresPackageRemoval(check) ? 'Apply updates and removals' : `Install ${updateLabel(packageCount(check))}` : confirmation.id === REBOOT ? 'Reboot now' : confirmation.id === REACHY_RESTART ? 'Restart daemon' : 'Clear cache' }}</button><button class="btn btn-ghost" @click="confirmation = null">Cancel</button></div>
           <p v-if="confirmation.id === INSTALL && !checkReady" role="alert" class="warning-text">This check expired or the selection changed. Check for updates again.</p>
         </section>
 
@@ -89,12 +89,12 @@
           <p v-if="job.error_summary" class="warning-text">{{ job.error_summary }}</p>
           <div v-for="outcome in visibleStorageOutcomes(job)" :key="outcome.hostname" class="outcome"><strong>{{ devices.find(d => d.inventory_name === outcome.hostname)?.name || outcome.hostname }}</strong><span>{{ statusLabel(outcome.status) }}</span><p v-if="outcome.detail">{{ outcome.detail }}</p><p v-if="outcome.recovery_resolution">{{ outcome.recovery_resolution }}</p></div>
           <PackageResults v-if="job.playbook === 'package_preview.yml'" :reports="job.result_artifacts || []" :devices="devices" />
-          <div v-for="report in (job.result_artifacts || []).filter(r => r.report_type === 'apt_install')" :key="report.hostname" class="install-summary"><strong>{{ report.hostname }}</strong>: {{ report.package_count }} {{ report.package_count === 1 ? 'package' : 'packages' }} installed.<span v-if="report.reboot_required" class="warning-text"> Reboot required. Use Reboot nodes when ready.</span></div>
+          <div v-for="report in (job.result_artifacts || []).filter(r => r.report_type === 'apt_install')" :key="report.hostname" class="install-summary"><strong>{{ report.hostname }}</strong>: {{ report.package_count }} {{ report.package_count === 1 ? 'package' : 'packages' }} installed.<span v-if="report.removals?.length"> Removed: {{ report.removals.join(', ') }}.</span><span v-if="report.reboot_required" class="warning-text"> Reboot required. Use Reboot nodes when ready.</span></div>
           <div v-for="report in (job.result_artifacts || []).filter(r => r.report_type === 'cleanup')" :key="report.hostname" class="cleanup-summary"><h4>{{ report.hostname }}</h4><p>{{ report.summary }}</p><details v-for="step in report.steps" :key="step.label"><summary>{{ step.label }} · {{ step.status === 'skipped' ? 'Skipped' : statusLabel(step.status) }}</summary><pre>{{ step.output || 'Nothing to remove.' }}</pre></details></div>
           <DiscoveryResults :reports="job.result_artifacts || []" :devices="devices" />
           <HostIpResults :reports="job.result_artifacts || []" />
           <InspectionResults :reports="job.result_artifacts || []" :devices="devices" />
-          <div v-if="!jobActive" class="result-actions"><button v-if="checkReady && packageCount(check) > 0 && job.playbook === 'package_preview.yml'" class="btn btn-primary" :disabled="busy" @click="choose(INSTALL)">Install {{ updateLabel(packageCount(check)) }}</button><button v-if="job.status !== 'success' && job.playbook === 'package_preview.yml'" class="btn btn-ghost" :disabled="busy" @click="choose(CHECK)">Check selected devices again</button><router-link :to="{path:'/activity',query:{job:job.job_id}}">View full activity</router-link></div>
+          <div v-if="!jobActive" class="result-actions"><button v-if="checkReady && hasPackageChanges && job.playbook === 'package_preview.yml'" class="btn btn-primary" :disabled="busy" @click="choose(INSTALL)">{{ requiresPackageRemoval(check) ? 'Review updates and removals' : `Install ${updateLabel(packageCount(check))}` }}</button><button v-if="job.status !== 'success' && job.playbook === 'package_preview.yml'" class="btn btn-ghost" :disabled="busy" @click="choose(CHECK)">Check selected devices again</button><router-link :to="{path:'/activity',query:{job:job.job_id}}">View full activity</router-link></div>
           <details v-if="job.output_log" class="output-log"><summary>Technical log</summary><pre>{{ job.output_log }}</pre></details>
         </section>
 
@@ -135,7 +135,9 @@ const devices = ref([]), operations = ref([]), selectedIds = ref(parseDeviceIds(
 const loading = ref(true), loadError = ref(''), search = ref(''), starting = ref(''), focused = ref(ACTION_IDS.includes(route.query.operation) ? route.query.operation : ''), confirmation = ref(null), actionError = ref(''), retryRequest = ref(null);
 const job = ref(null), check = ref(null), pollError = ref(''), now = ref(Date.now()), resultPanel = ref(null), jobPanel = ref(null), unresolvedNames = ref([]);
 const discoverySubnet = ref(''), operationSearch = ref(''), blockedPanel = ref(null), actionErrorPanel = ref(null);
-const rolloutMode = ref('parallel'), batchSize = ref(1);
+const rolloutMode = ref('parallel'), batchSize = ref(1), allowPackageRemovals = ref(false);
+const hasPackageChanges = computed(() => packageCount(check.value) > 0 || requiresPackageRemoval(check.value));
+const removalApprovalRequired = computed(() => requiresPackageRemoval(check.value) && !allowPackageRemovals.value);
 let installAfterCheck = false;
 let timer, clockTimer, disposed = false, generation = 0, selectionGeneration = 0, initialized = false;
 const selectedDevices = computed(() => devices.value.filter(d => selectedIds.value.includes(d.id)));
@@ -251,13 +253,14 @@ async function choose(id) {
     // The installation entry point runs a check first, then opens its package
     // review in place. No background auto-install follows a check.
     await submit(makeRequest(CHECK));
-  } else if (id === INSTALL && packageCount(check.value) === 0) {
+  } else if (id === INSTALL && !hasPackageChanges.value) {
     job.value = check.value;
   } else {
     await openReview(id);
   }
 }
 async function openReview(id) {
+  allowPackageRemovals.value = false;
   rolloutMode.value = 'parallel';
   batchSize.value = 1;
   confirmation.value = {id};
@@ -266,13 +269,16 @@ async function openReview(id) {
 function makeRequest(id) {
   const ordered = [...selectedDevices.value].sort((a,b) => a.inventory_name < b.inventory_name ? -1 : a.inventory_name > b.inventory_name ? 1 : 0);
   const parameters = {request_key:createRequestKey(), confirmation:ordered.map(device => device.name).join(', ')};
-  if (id === INSTALL) parameters.preview_job_id = check.value.job_id;
+  if (id === INSTALL) {
+    parameters.preview_job_id = check.value.job_id;
+    if (requiresPackageRemoval(check.value)) parameters.allow_package_removals = allowPackageRemovals.value;
+  }
   if (id === IP_CHECK) parameters.discovery_subnet = discoverySubnet.value || null;
   if (rolling.value) parameters.batch_size = batchSize.value;
   return {id, ids:[...selectedIds.value], parameters};
 }
 async function confirmRun() {
-  if (!confirmation.value || !focusedAction.value || !batchSizeValid.value || busy.value || loading.value || loadError.value || selectionBlockers.value.length || (confirmation.value.id === INSTALL && !checkReady.value)) return;
+  if (!confirmation.value || !focusedAction.value || !batchSizeValid.value || busy.value || loading.value || loadError.value || selectionBlockers.value.length || (confirmation.value.id === INSTALL && (!checkReady.value || removalApprovalRequired.value))) return;
   const request = makeRequest(confirmation.value.id); confirmation.value = null;
   await submit(request);
 }
@@ -305,7 +311,7 @@ async function pollJob(id) {
       catch { loadError.value = 'Could not refresh device readiness. Refresh before starting another action.'; }
       if (installAfterCheck && result.playbook === 'package_preview.yml') {
         installAfterCheck = false;
-        if (checkReady.value && packageCount(check.value) > 0 && !selectionBlockers.value.length) {
+        if (checkReady.value && hasPackageChanges.value && !selectionBlockers.value.length) {
           await openReview(INSTALL);
         }
       }
@@ -352,6 +358,8 @@ summary { cursor:pointer; line-height:1.5; }.output-log { border-top:1px solid v
 .playbook-name { font-family:var(--font-mono, monospace); font-size:12px; overflow-wrap:anywhere; color:var(--text-secondary); margin-top:4px; }
 .action-blockers { font-size:12px; color:var(--status-warning-text); margin-bottom:8px; }
 .no-matches { padding:20px 0; color:var(--text-secondary); }
+.removal-approval { display:flex; align-items:flex-start; gap:8px; margin-top:16px; font-size:13px; line-height:1.6; }
+.removal-approval input { margin-top:4px; flex-shrink:0; }
 .review-targets { font-size:13px; }
 .review-targets ul { display:flex; flex-wrap:wrap; gap:6px 14px; list-style:none; margin:6px 0; padding:0; max-height:10rem; overflow:auto; }
 .review-targets li { overflow-wrap:anywhere; }

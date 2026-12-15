@@ -139,7 +139,7 @@ OPERATIONS = (
     ),
     OperationDefinition(
         "system.update", "Install apt updates",
-        "Install the checked package versions on the selected devices. Services may restart. Reboots are a separate action.",
+        "Install checked package versions and explicitly approved removals on the selected devices. Services may restart. Reboots are a separate action.",
         "Packages", SYSTEM_UPDATE, "high", "confirm", "system_update.yml", "fa-arrow-down",
         supports_batch_size=True,
     ),

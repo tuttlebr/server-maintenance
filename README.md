@@ -8,7 +8,7 @@ Fleet Manager runs Ansible maintenance from a Vue UI backed by FastAPI. Select L
 - **Storage checks:** capacity of the filesystem containing `/home` and each `/etc/fstab` mount. Missing, inaccessible, optional, manual, and pending automount entries remain visible. Swap is excluded; checks do not mount filesystems or scan directory trees.
 - **GPU checks:** NVIDIA GPU utilization and memory, process names, PIDs, effective Linux owners, and available Docker/containerd pod context. Unsupported metrics remain unavailable.
 - **APT checks:** refresh package lists and show exact candidate versions on Debian and Ubuntu, without requiring Python APT bindings.
-- **Reviewed installs:** one confirmation, exact package versions, a 30-minute check validity window, optional rolling batches, and no automatic reboots or package removals.
+- **Reviewed installs:** one confirmation, exact package versions, a 30-minute check validity window, optional rolling batches, explicit approval for package removals, and no automatic reboots.
 - **Container cache cleanup:** unused Docker images and build cache, plus unused images in containerd namespaces through nerdctl. Containers, volumes, and networks are retained. BuildKit cache is cleared when available; skipped components are reported.
 - **Clear failures:** individual device errors, persistent activity, safe request retries, and automatic health checks when a previous change may be incomplete.
 - **Device inventory and Fleet Help:** connection management, discovery, documentation, and recorded job history remain available.

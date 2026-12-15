@@ -167,6 +167,7 @@ def test_package_approval_exact_scope_age_and_complete_results(database, tmp_pat
             (directory/'packages.json').write_text(json.dumps({**report, **removal_fields}))
             with pytest.raises(HTTPException, match='requires package removals'):
                 _approved_package_plans(db, preview.job_id, [one])
+            assert _approved_package_plans(db, preview.job_id, [one], allow_package_removals=True) == {'node-01': 'a'*64}
         (directory/'packages.json').write_text(json.dumps(report))
         preview.finished_at = datetime.now(timezone.utc)-timedelta(minutes=31)
         with pytest.raises(HTTPException, match='expired'):

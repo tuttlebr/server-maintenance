@@ -29,9 +29,12 @@ if name == 'apt-get' and '--simulate' in sys.argv:
    print('E: Packages need to be removed but remove is disabled.', file=sys.stderr)
    sys.exit(100)
   print('Remv nvidia-firmware-580-580.178.04 [580.178.04]')
- print('Inst curl [1.0] (2.0 Ubuntu [amd64])')
- print('Inst libssl3:amd64 [3.0] (3.1 Ubuntu [amd64])')
- print('Conf curl (2.0 Ubuntu [amd64])')
+ if not os.environ.get('FLEET_TEST_REMOVAL_ONLY'):
+  print('Inst curl [1.0] (2.0 Ubuntu [amd64])')
+  print('Inst libssl3:amd64 [3.0] (3.1 Ubuntu [amd64])')
+  print('Conf curl (2.0 Ubuntu [amd64])')
+elif name == 'dpkg-query' and sys.argv[-1].startswith('nvidia-firmware'):
+ print('config-files', end='')
 elif name == 'dpkg-query':
  print({'curl':'2.0','libssl3:amd64':'3.1'}[sys.argv[-1]],end='')
 '''.replace('PYTHON', sys.executable).replace('LOG', repr(str(log)))
@@ -67,7 +70,7 @@ def test_check_and_install_pin_versions_without_python_apt_or_cluster_access(apt
     result, directory = run('system_update.yml', {'fleet_approved_package_plans':{'localhost':report['fingerprint']}, 'fleet_maintenance_mode':mode, 'fleet_kubernetes_membership_expected':True, 'kubernetes_kubeconfig':'/missing-kubeconfig'})
     assert result.returncode == 0, result.stdout+result.stderr
     calls = [json.loads(line) for line in log.read_text().splitlines()]
-    install = next(call for call in calls if 'install' in call)
+    install = next(call for call in calls if 'install' in call and '--simulate' not in call)
     assert install[-2:] == ['curl=2.0','libssl3:amd64=3.1']
     assert '--no-remove' in install and '--no-install-recommends' in install
     assert json.loads((directory/'apt_install_localhost.json').read_text())['package_count'] == 2
@@ -117,3 +120,44 @@ def test_real_apt_failure_still_fails_preview(apt_host):
     result, directory = run('package_preview.yml')
     assert result.returncode != 0
     assert not (directory/'packages_localhost.json').exists()
+
+
+@pytest.mark.parametrize('removal_only', [False, True])
+def test_explicit_removal_approval_applies_exact_transaction(apt_host, monkeypatch, removal_only):
+    run, log = apt_host
+    monkeypatch.setenv('FLEET_TEST_REMOVAL', '1')
+    if removal_only:
+        monkeypatch.setenv('FLEET_TEST_REMOVAL_ONLY', '1')
+    result, directory = run('package_preview.yml')
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads((directory/'packages_localhost.json').read_text())
+    result, directory = run('system_update.yml', {
+        'fleet_approved_package_plans': {'localhost': report['fingerprint']},
+        'fleet_allow_package_removals': True,
+    })
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    install = next(call for call in calls if 'install' in call and '--simulate' not in call)
+    expected = ([] if removal_only else ['curl=2.0', 'libssl3:amd64=3.1']) + ['nvidia-firmware-580-580.178.04-']
+    assert install[-len(expected):] == expected
+    assert '--no-remove' not in install
+    simulation = next(call for call in calls if 'install' in call and '--simulate' in call)
+    assert simulation[-len(expected):] == expected
+    outcome = json.loads((directory/'apt_install_localhost.json').read_text())
+    assert outcome['removals'] == report['removals']
+    assert outcome['removal_count'] == 1
+
+
+def test_exact_transaction_drift_fails_before_mutation(apt_host):
+    run, log = apt_host
+    result, directory = run('package_preview.yml')
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads((directory/'packages_localhost.json').read_text())
+    apt = log.parent/'bin'/'apt-get'
+    apt.write_text(apt.read_text().replace("if name == 'apt-get' and '--simulate' in sys.argv:",
+        "if name == 'apt-get' and '--simulate' in sys.argv:\n if 'install' in sys.argv: print('Remv unexpected [1.0]')"))
+    result, directory = run('system_update.yml', {'fleet_approved_package_plans': {'localhost': report['fingerprint']}})
+    assert result.returncode != 0
+    assert 'exact transaction differs' in result.stdout
+    assert not (directory/'execution_localhost.json').exists()
+    assert not any('install' in (call := json.loads(line)) and '--simulate' not in call for line in log.read_text().splitlines())

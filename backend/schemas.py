@@ -352,6 +352,7 @@ class OperationRunRequest(BaseModel):
     device_ids: list[int] = Field(min_length=1, max_length=200)
     request_key: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{16,64}$")
     preview_job_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
+    allow_package_removals: bool = Field(default=False, strict=True)
     confirmation: str | None = None
     batch_size: int | None = Field(default=None, strict=True, ge=1)
     discovery_subnet: str | None = Field(default=None, max_length=32)

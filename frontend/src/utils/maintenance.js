@@ -28,7 +28,6 @@ export function requiresPackageRemoval(job) {
   return (job?.result_artifacts || []).some(r => r.report_type === 'packages' && (r.removal_count > 0 || packageRemovals(r).length > 0));
 }
 export function validPackageCheck(job, devices, now = Date.now()) {
-  if (requiresPackageRemoval(job)) return false;
   if (job?.playbook !== 'package_preview.yml' || job.status !== 'success' || !sameTargets(job, devices)) return false;
   const raw = job.finished_at;
   const finished = Date.parse(raw && !/(Z|[+-]\d\d:\d\d)$/.test(raw) ? `${raw}Z` : raw);

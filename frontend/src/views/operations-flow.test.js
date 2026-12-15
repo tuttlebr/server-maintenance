@@ -486,14 +486,30 @@ test('a restored package preview keeps vanished targets visible until explicitly
  } finally { view.app.unmount(); }
 });
 
-test('removal preview shows firmware and blocks install review', async () => {
- const removalJob = {...checkJob, result_artifacts:[{...checkJob.result_artifacts[0], removals:['nvidia-firmware-580-580.178.04'], removal_count:1}]};
+for (const removalOnly of [false, true]) test(`removal preview requires explicit approval before submitting installation (removal only: ${removalOnly})`, async () => {
+ const removalJob = {...checkJob, result_artifacts:[{...checkJob.result_artifacts[0], ...(removalOnly ? {changes:[], package_count:0} : {}), removals:['nvidia-firmware-580-580.178.04'], removal_count:1}]};
  const view = await mount({devices:'1', preview:'check-id'}, false, false, 'complete', [], false, removalJob);
  try {
   assert.match(text(view.root), /Package removals require review/);
-  assert.match(text(view.root), /Installation blocked/);
+  assert.match(text(view.root), /Approve the listed removals/);
   assert.match(text(view.root), /nvidia-firmware-580-580.178.04/);
-  assert.equal(find(view.root, n => n.tag === 'button' && text(n) === 'Install 1 update'), undefined);
+  await view.click('Review updates and removals');
+  const confirm = () => find(view.root, n => n.tag === 'button' && text(n) === 'Apply updates and removals');
+  assert.equal(confirm().props.disabled, true);
+  await confirm().props.onClick(); await flush();
   assert.equal(view.calls.filter(c => c.options.method === 'POST').length, 0);
+  let checkbox = find(view.root, n => n.props.id === 'approve-package-removals');
+  checkbox.props['onUpdate:modelValue'](true); await flush();
+  assert.equal(confirm().props.disabled, false);
+  await view.click('Cancel');
+  await view.click('Review updates and removals');
+  assert.equal(confirm().props.disabled, true);
+  checkbox = find(view.root, n => n.props.id === 'approve-package-removals');
+  checkbox.props['onUpdate:modelValue'](true); await flush();
+  await view.click('Apply updates and removals');
+  const posts = view.calls.filter(c => c.options.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.allow_package_removals, true);
+  assert.equal(posts[0].body.preview_job_id, 'check-id');
  } finally { view.app.unmount(); }
 });

@@ -56,9 +56,9 @@ def test_batch_size_must_be_an_integer_within_the_distinct_target_count(size):
         OperationRunRequest(device_ids=[1, 1], batch_size=size)
 
 
-@pytest.mark.parametrize("operation", ["system.reboot", "system.update"])
+@pytest.mark.parametrize("operation,allow_removals", [("system.reboot", False), ("system.update", False), ("system.update", True)])
 @pytest.mark.parametrize("size", [None, 1])
-def test_batch_plan_survives_acceptance_and_exact_retries(db, monkeypatch, operation, size):
+def test_batch_plan_survives_acceptance_and_exact_retries(db, monkeypatch, operation, size, allow_removals):
     # Reserve real rows but never start a worker or contact inventory.
     monkeypatch.setattr(ansible_runner, "track_task", lambda coroutine: coroutine.close())
     payload = dict(device_ids=[1, 2], confirmation="first, second", request_key="batch-plan-fixture")
@@ -75,6 +75,9 @@ def test_batch_plan_survives_acceptance_and_exact_retries(db, monkeypatch, opera
         monkeypatch.setattr(operations, "get_job_results", lambda job_id: reports)
         payload["preview_job_id"] = "a" * 36
         expected_vars["fleet_approved_package_plans"] = plans
+        if allow_removals:
+            payload["allow_package_removals"] = True
+            expected_vars["fleet_allow_package_removals"] = True
     def submit(**options):
         request = OperationRunRequest(**{**payload, **options})
         return asyncio.run(operations.run_operation(operation, request, db, "operator"))
@@ -85,6 +88,10 @@ def test_batch_plan_survives_acceptance_and_exact_retries(db, monkeypatch, opera
     assert job.target_hosts == "first,second"
     assert {r.device_id for r in db.query(DeviceReservation)} == {1, 2}
     assert submit()["job_id"] == job.job_id
+    if operation == "system.update":
+        with pytest.raises(HTTPException) as approval_error:
+            submit(allow_package_removals=not allow_removals)
+        assert approval_error.value.status_code == 409
     with pytest.raises(HTTPException) as error:
         submit(batch_size=1 if size is None else None)
     assert error.value.status_code == 409

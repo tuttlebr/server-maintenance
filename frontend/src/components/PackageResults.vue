@@ -3,7 +3,7 @@
     <details v-for="report in packages" :key="report.hostname" class="package-device" :open="packages.length === 1">
       <summary>{{ deviceName(report.hostname) }} <span>· {{ report.removed.length ? 'Package removals require review' : report.rows.length ? updateLabel(report.rows.length) : 'Up to date' }}</span></summary>
       <div v-if="report.removed.length" role="alert">
-        <p>Installation blocked: this plan requires package removals. Review the package transition before installing.</p>
+        <p>This plan requires package removals. Approve the listed removals in the install review to continue.</p>
         <p>Packages to remove: {{ report.removed.join(', ') }}</p>
       </div>
       <div v-if="report.rows.length" class="package-table">
