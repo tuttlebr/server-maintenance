@@ -30,9 +30,10 @@ die() {
 
 usage() {
     cat <<'EOF'
-Usage: scripts/start.sh [start|test|prepare|repair-ssh|enroll-hosts|status]
+Usage: scripts/start.sh [start|start-existing|test|prepare|repair-ssh|enroll-hosts|status]
 
   start         Prepare SSH, start Compose, sync hosts.csv, and test model endpoints.
+  start-existing  Same startup checks, using previously built images.
   test          Test the configured model endpoints from the running containers.
   prepare       Create/reuse the fleet key, agent socket, and known_hosts seed.
   repair-ssh    Restore the agent and proxy; verify access from running web.
@@ -181,6 +182,12 @@ start_agent() {
 
     if [[ -L "$SOCKET_PATH" ]]; then
         die "Agent socket path must not be a symbolic link: $SOCKET_PATH"
+    fi
+    # Older proxy mounts could create a root-owned directory at boot before
+    # the agent started. rmdir only succeeds for an empty directory.
+    if [[ -d "$SOCKET_PATH" && "$(path_owner "$SOCKET_PATH")" == 0 ]]; then
+        rmdir "$SOCKET_PATH" || die "Agent socket directory must be empty and removable: $SOCKET_PATH"
+        log "Removed empty Docker directory at the agent socket path."
     fi
     if [[ -e "$SOCKET_PATH" && ! -S "$SOCKET_PATH" ]]; then
         die "Refusing to replace a non-socket agent path: $SOCKET_PATH"
@@ -441,15 +448,19 @@ show_status() {
 }
 
 case "$COMMAND" in
-    start)
+    start|start-existing)
+        build_flag=--build
+        if [[ "$COMMAND" == start-existing ]]; then
+            build_flag=--no-build
+        fi
         require_command docker
         require_env_file
         prepare_ssh
         compose config --quiet
         log "Refreshing the proxy mount for the dedicated agent socket."
-        compose up -d --build --force-recreate ssh-agent-proxy
+        compose up -d "$build_flag" --force-recreate ssh-agent-proxy
         log "Starting Fleet Manager."
-        compose up -d --build --wait --wait-timeout "${FLEET_START_TIMEOUT_SECONDS:-600}"
+        compose up -d "$build_flag" --wait --wait-timeout "${FLEET_START_TIMEOUT_SECONDS:-600}"
         sync_hosts
         test_endpoints
         log "Fleet Manager is ready."

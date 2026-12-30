@@ -1,3 +1,12 @@
+general:
+  front_end:
+    _type: fastapi
+    # Fleet Help uses streaming chat. NAT adds a cleanup worker to this
+    # separate async job pool, so share the server process on small hosts.
+    dask_workers: threads
+    max_running_async_jobs: 1
+    dask_threads_per_worker: 1
+
 authentication:
   k8s_mcp_server:
     _type: api_key

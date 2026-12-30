@@ -36,7 +36,7 @@ make start
 
 It creates or reuses `~/.ssh/fleet-management-key`, creates or reconnects the project-local agent at `.fleet-ssh/agent.sock`, loads exactly that one key, creates the `known_hosts` seed file, starts the Compose stack, waits for it to become healthy, and then syncs `hosts.csv` when that ignored local file exists.
 
-The first key creation prompts for a passphrase. After a host reboot, the first startup prompts once to unlock that key into the new agent. If `.env` is missing, the command copies `.env.example` and stops so you can fill in the required secrets before rerunning it.
+The first key creation prompts for a passphrase. After a host reboot, the first startup prompts to unlock the key if it is passphrase-protected. If `.env` is missing, the command copies `.env.example` and stops so you can fill in the required secrets before rerunning it.
 
 Useful narrower targets are:
 
@@ -46,7 +46,42 @@ make repair-ssh    # Restore SSH agent/proxy access without restarting the stack
 make enroll-hosts  # Sync hosts.csv into an already-running stack
 make status        # Show the dedicated agent's loaded identity
 make test          # Repeat the live model endpoint checks in the running containers
+make start-existing  # Normal startup and checks using already-built images
 ```
+
+### Running on a 2 GB Jetson Nano
+
+Use `make start-existing` after a reboot when the local images are current. It
+passes `--no-build` to both Compose startup steps, including the SSH proxy.
+It still unlocks the dedicated agent, syncs inventory and checks providers.
+Use `make start` for the first build and after changing image contents such as
+backend or frontend code. The mounted NAT configuration takes effect when
+NAT starts. Recreate NAT if it is already running with an older configuration.
+
+For a small controller, start with these settings in `.env` and recreate web.
+Two jobs can overlap, with up to two Ansible forks each. Large batches may
+take longer. The hourly scan schedule stays enabled.
+
+```dotenv
+ANSIBLE_MAX_CONCURRENT_JOBS=2
+ANSIBLE_FORKS=2
+```
+
+Fleet Help streams chat through NAT. Its separate async job pool uses one
+threaded worker plus a cleanup worker in the same process. This avoids
+starting eleven Python worker processes with the bundled NAT 1.9 defaults.
+Web and NAT limit native math threads and allocator arenas. Compose rotates
+container output at three 5 MB files per service. Activity records and job
+logs in `fleet-data` have separate storage and remain intact.
+
+Milvus uses warning-level logs and a RocksMQ cache ratio of 0.02. For detailed
+diagnostics or the original cache budget, set `MILVUS_LOG_LEVEL=info` or
+`MILVUS_ROCKSMQ_CACHE_RATIO=0.06` in `.env` and recreate Milvus during a
+maintenance window. Check `docker stats --no-stream`, `free -m` and
+`docker system df -v` after startup and under load. Stopped stacks can have
+valuable volumes listed as reclaimable. Keep all fleet and index volumes.
+
+### Startup checks
 
 `make start` runs the same checks before reporting ready. Using synthetic inputs and the running containers' settings, `web` verifies an embedding vector (including `EMBED_DIM` when set) and reads a known phrase from an image. `nat` verifies that the reranker ranks the relevant passage first.
 
@@ -154,14 +189,17 @@ The agent process doesn't survive a host restart. First check whether the dedica
 SSH_AUTH_SOCK="$PWD/.fleet-ssh/agent.sock" ssh-add -l
 ```
 
-If that command prints the key fingerprint, reuse the running agent. If it reports that it can't connect to the agent, remove only the stale project socket, repeat step 3, and recreate the proxy container so Docker remounts the host socket:
+If that command prints the expected fingerprint, reuse the running agent.
+Otherwise run `make start-existing` for a stopped stack with current images,
+or `make repair-ssh` if web is running. Both handle a stale socket and
+recreate the proxy so it mounts the new socket.
 
-```bash
-rm -f "$PWD/.fleet-ssh/agent.sock"
-# Repeat step 3 to start the agent and load the key.
-export SSH_AUTH_SOCK_PATH="$PWD/.fleet-ssh/agent.sock"
-docker compose up -d --build --force-recreate ssh-agent-proxy
-```
+Older proxy mounts could leave an empty root-owned directory at
+`.fleet-ssh/agent.sock` after a reboot. Startup removes only that kind of
+directory with `rmdir`. If startup refuses another object there, inspect
+the path with `ls -ld .fleet-ssh/agent.sock` and preserve its contents.
+The proxy bind mount now requires the source to exist. Run `make prepare`
+before starting it directly with Compose.
 
 ### All SSH devices become Unreachable while Reachy still works
 
@@ -674,6 +712,12 @@ cargo run --manifest-path tools/dgx-doc-ingester/Cargo.toml -- \
 The tool reads `EMBED_MODEL`, optional `EMBED_DIM`, `EMBED_API_KEY`/`AI_HELPER_API_KEY`, `EMBED_BASE_URL`/`AI_HELPER_BASE_URL`, and `MILVUS_URI` from `.env`. By default it rebuilds `fleet_docs`; pass `--append` to keep an existing collection or `--no-local-markdown` to exclude local UI guidance.
 
 Completed operations are indexed separately in `fleet_job_logs`. Every terminal outcome adds redacted metadata, recap, error context, and bounded log chunks. Each ingestion also refreshes a latest-completed-job-per-device snapshot so Fleet Help can answer questions about recent fleet evidence. SQL activity and full on-disk logs remain the source of truth; Milvus is a derived search index.
+
+Milvus seals segments automatically instead of flushing after every completed
+job. Startup checks the first chunk key of each terminal job in batches.
+If reading the existing index fails, reconciliation retries before sending any
+of those jobs for embedding. This check does not validate every chunk or
+remove existing index files.
 
 Snapshots distinguish each device's recorded outcome from the overall job status.
 A partial scan can include successful and unreachable devices. Snapshot counts

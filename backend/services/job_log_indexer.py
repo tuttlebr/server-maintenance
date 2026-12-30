@@ -37,6 +37,7 @@ EMBED_BATCH_SIZE = 16
 MAX_CHUNK_CHARS = 3_500
 MAX_INDEXED_LOG_CHARS = 200_000
 RECENT_JOB_COUNT = 20
+INDEX_LOOKUP_BATCH_SIZE = 500
 
 _INDEX_LOCK = threading.Lock()
 # Slow embedding/index writes must not occupy the shared executor used by SSH
@@ -121,29 +122,30 @@ def reconcile_terminal_jobs() -> int:
         return 0
 
     with _INDEX_LOCK:
-        indexed_job_ids = _indexed_job_ids()
-
-        db = SessionLocal()
-        try:
-            jobs = (
-                db.query(Job)
-                .options(defer(Job.output_log), defer(Job.extra_vars))
+        with SessionLocal() as db:
+            # Materialize only identifiers. Close SQLite before network calls.
+            terminal = (
+                db.query(Job.job_id)
                 .filter(Job.status.in_(TERMINAL_STATUSES))
                 .order_by(Job.finished_at.asc(), Job.created_at.asc())
-                .all()
             )
-            missing_count = 0
-            for job in jobs:
-                if job.job_id not in indexed_job_ids:
-                    _index_documents(build_job_documents(job))
-                    # Release loaded logs between jobs, and never hold an open
-                    # SQLite cursor across an embedding/network request.
-                    db.expire(job, ["output_log"])
-                    missing_count += 1
-            _index_documents(build_fleet_snapshot_documents(db))
-        finally:
-            db.close()
-    return missing_count
+            job_ids = [job_id for (job_id,) in terminal]
+
+        indexed = _indexed_job_ids(job_ids)
+        missing = [job_id for job_id in job_ids if job_id not in indexed]
+        for job_id in missing:
+            with SessionLocal() as db:
+                job = db.query(Job).options(defer(Job.extra_vars)).filter(Job.job_id == job_id).one()
+                documents = build_job_documents(job)
+            _index_documents(documents)
+        with SessionLocal() as db:
+            snapshot = build_fleet_snapshot_documents(db)
+        _index_documents(snapshot)
+    return len(missing)
+
+
+def _chunk_id(job_id: str, index: int) -> str:
+    return f"job-{job_id}-{index:04d}"
 
 
 def build_job_documents(job: Job) -> list[IndexDocument]:
@@ -178,7 +180,7 @@ def build_job_documents(job: Job) -> list[IndexDocument]:
         text = f"{metadata}\n\nLog chunk {index} of {total}:\n{chunk}"
         documents.append(
             IndexDocument(
-                document_id=f"job-{job.job_id}-{index:04d}",
+                document_id=_chunk_id(job.job_id, index),
                 source=source,
                 heading=f"{status.upper()} {job.playbook} on {targets} ({index}/{total})",
                 text=text,
@@ -192,21 +194,35 @@ def build_job_documents(job: Job) -> list[IndexDocument]:
 
 def build_fleet_snapshot_documents(db) -> list[IndexDocument]:
     """Build a deterministic summary of the newest completed job per host."""
-    hosts = db.query(Host).order_by(Host.hostname.asc()).all()
-    jobs = (
-        db.query(Job)
-        .options(defer(Job.output_log), defer(Job.extra_vars))
+    hosts = db.query(Host.hostname, Host.status, Host.last_seen, Host.reboot_required).order_by(Host.hostname).all()
+    # Scan narrow rows until we have the recent list and every host. An
+    # unscanned host may require looking all the way back through history.
+    latest_ids: dict[str, int] = {}
+    recent_ids: list[int] = []
+    registered = {host.hostname for host in hosts}
+    history = (
+        db.query(Job.id, Job.target_hosts)
         .filter(Job.status.in_(TERMINAL_STATUSES))
         .order_by(Job.finished_at.desc(), Job.created_at.desc(), Job.id.desc())
-        .all()
+        .yield_per(128)
     )
+    for row_id, targets in history:
+        if len(recent_ids) < RECENT_JOB_COUNT:
+            recent_ids.append(row_id)
+        for hostname in _target_hostnames(targets):
+            if hostname in registered:
+                latest_ids.setdefault(hostname, row_id)
+        if len(latest_ids) == len(hosts) and len(recent_ids) == RECENT_JOB_COUNT:
+            break
 
-    latest_by_host: dict[str, Job] = {}
-    registered = {host.hostname for host in hosts}
-    for job in jobs:
-        for hostname in _target_hostnames(job.target_hosts):
-            if hostname in registered and hostname not in latest_by_host:
-                latest_by_host[hostname] = job
+    selected = set(recent_ids).union(latest_ids.values())
+    jobs = {
+        job.id: job
+        for job in db.query(Job)
+        .options(defer(Job.output_log), defer(Job.extra_vars))
+        .filter(Job.id.in_(selected))
+    }
+    latest_by_host = {name: jobs[row_id] for name, row_id in latest_ids.items()}
 
     counts = {status: 0 for status in ("success", "failed", "unknown")}
     outcome_hosts: dict[str, list[str]] = {}
@@ -243,7 +259,8 @@ def build_fleet_snapshot_documents(db) -> list[IndexDocument]:
         )
 
     recent_lines = []
-    for job in jobs[:RECENT_JOB_COUNT]:
+    for row_id in recent_ids:
+        job = jobs[row_id]
         detail = _one_line(
             job.error_summary or job.recap or "no error or recap recorded", 700
         )
@@ -274,7 +291,7 @@ def build_fleet_snapshot_documents(db) -> list[IndexDocument]:
             "Latest completed job per registered host:",
             *(host_lines or ["- No registered hosts."]),
             "",
-            f"Most recent {min(len(jobs), RECENT_JOB_COUNT)} completed jobs:",
+            f"Most recent {len(recent_ids)} completed jobs:",
             *(recent_lines or ["- No completed jobs."]),
         ]
     )
@@ -318,42 +335,40 @@ def _index_documents(documents: list[IndexDocument]) -> None:
         [document.finished_at[:64] for document in documents],
         vectors,
     ]
+    # Writes are searchable in growing segments. Forcing a flush here
+    # creates a tiny sealed segment for every job, even during backfill.
     collection.upsert(data)
-    collection.flush()
-    collection.load()
 
 
-def _indexed_job_ids() -> set[str]:
-    try:
-        from pymilvus import Collection, connections, utility
+def _indexed_job_ids(job_ids: list[str]) -> set[str]:
+    # A failed read is not an empty index. Let the reconciliation retry
+    # inspect it again before paying to re-embed the entire history.
+    from pymilvus import Collection, connections, utility
 
-        _connect(connections)
-        if not utility.has_collection(COLLECTION_NAME, using=COLLECTION_ALIAS):
-            return set()
-        collection = Collection(COLLECTION_NAME, using=COLLECTION_ALIAS)
-        collection.load()
-        vector_field = next(
-            field for field in collection.schema.fields if field.name == "vector"
-        )
-        existing_dim = int(vector_field.params["dim"])
-        if settings.embed_dim and existing_dim != settings.embed_dim:
-            return set()
-        iterator = collection.query_iterator(
-            batch_size=1_000,
-            limit=-1,
-            expr=f'job_id != "" and job_id != "{SNAPSHOT_JOB_ID}"',
-            output_fields=["job_id"],
-        )
-        job_ids = set()
-        try:
-            while rows := iterator.next():
-                job_ids.update(row["job_id"] for row in rows if row.get("job_id"))
-        finally:
-            iterator.close()
-        return job_ids
-    except Exception:
-        logger.warning("Could not inspect the existing job-log index", exc_info=True)
+    _connect(connections)
+    if not utility.has_collection(COLLECTION_NAME, using=COLLECTION_ALIAS):
         return set()
+    collection = Collection(COLLECTION_NAME, using=COLLECTION_ALIAS)
+    collection.load()
+    vector_field = next(
+        field for field in collection.schema.fields if field.name == "vector"
+    )
+    existing_dim = int(vector_field.params["dim"])
+    if settings.embed_dim and existing_dim != settings.embed_dim:
+        return set()
+    # Each job is upserted in one request with deterministic chunk IDs.
+    # Probe just the first primary key per job, including unsealed writes.
+    indexed = set()
+    for start in range(0, len(job_ids), INDEX_LOOKUP_BATCH_SIZE):
+        batch = job_ids[start : start + INDEX_LOOKUP_BATCH_SIZE]
+        keys = [_chunk_id(job_id, 1) for job_id in batch]
+        rows = collection.query(
+            expr=f"id in {json.dumps(keys)}",
+            output_fields=["job_id"],
+            consistency_level="Strong",
+        )
+        indexed.update(row["job_id"] for row in rows)
+    return indexed
 
 
 def _get_or_create_collection(embed_dim: int):
@@ -408,6 +423,7 @@ def _get_or_create_collection(embed_dim: int):
             "params": {"nlist": 64},
         },
     )
+    collection.load()
     return collection
 
 

@@ -4,9 +4,9 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -26,6 +26,23 @@ def _test_session_factory():
 
 
 class JobLogDocumentTests(unittest.TestCase):
+    def test_snapshot_loads_only_recent_jobs_and_latest_for_older_hosts(self):
+        with _test_session_factory()() as db:
+            db.add_all([Host(hostname="active"), Host(hostname="older"), Host(hostname="new")])
+            db.add(Job(job_id="oldest", playbook="scan", status="failed", target_hosts="older"))
+            db.add_all(Job(job_id=f"scan-{i}", playbook="scan", status="success", target_hosts="active")
+                       for i in range(250))
+            db.commit()
+            loaded = []
+            event.listen(db, "loaded_as_persistent", lambda _, row: loaded.append(row.job_id)
+                         if isinstance(row, Job) else None)
+            text = "\n".join(d.text for d in job_log_indexer.build_fleet_snapshot_documents(db))
+            self.assertIn("job_id=oldest", text)
+            self.assertIn("new: no completed job", text)
+            self.assertIn("job_id=scan-249", text)
+            self.assertNotIn("job_id=scan-229", text)
+            self.assertLessEqual(len(loaded), job_log_indexer.RECENT_JOB_COUNT + 1)
+
     def test_job_documents_redact_key_and_ansible_credential_assignments(self):
         for name in ("SECRET_KEY", "HOST_SECRET_KEY", "ansible_become_pass", "ansible_ssh_pass", "ssh_passphrase"):
             with self.subTest(name=name):
@@ -163,6 +180,77 @@ class JobLogDocumentTests(unittest.TestCase):
 
 
 class CompletedJobIngestionTests(unittest.TestCase):
+    def test_lookup_batches_first_chunk_keys_and_reads_recent_writes(self):
+        collection = MagicMock()
+        vector = MagicMock(params={"dim": 128})
+        vector.name = "vector"
+        collection.schema.fields = [vector]
+        collection.query.side_effect = [[{"job_id": "a"}], [{"job_id": "c"}]]
+        with (
+            patch.object(job_log_indexer, "_connect"),
+            patch.object(job_log_indexer.settings, "embed_dim", 128),
+            patch.object(job_log_indexer, "INDEX_LOOKUP_BATCH_SIZE", 2),
+            patch("pymilvus.utility.has_collection", return_value=True),
+            patch("pymilvus.Collection", return_value=collection),
+        ):
+            indexed = job_log_indexer._indexed_job_ids(["a", "b", "c"])
+        self.assertEqual(indexed, {"a", "c"})
+        queries = [call.kwargs for call in collection.query.call_args_list]
+        self.assertEqual([q["expr"] for q in queries], ['id in ["job-a-0001", "job-b-0001"]', 'id in ["job-c-0001"]'])
+        self.assertTrue(all(q["consistency_level"] == "Strong" for q in queries))
+
+    def test_reconcile_only_reads_missing_logs_and_refreshes_snapshot(self):
+        sessions = _test_session_factory()
+        with sessions() as db:
+            for name, status in (("existing", "success"), ("missing", "failed"), ("active", "running")):
+                db.add(Job(job_id=name, playbook="scan", status=status, output_log=f"output-{name}"))
+            db.commit()
+        loaded = []
+
+        @event.listens_for(sessions, "loaded_as_persistent")
+        def record_logs(_, row):
+            if isinstance(row, Job) and "output_log" in vars(row):
+                loaded.append(row.job_id)
+
+        writes = []
+        with (
+            patch.object(job_log_indexer, "SessionLocal", sessions),
+            patch.object(job_log_indexer, "_embedding_api_configured", return_value=True),
+            patch.object(job_log_indexer, "_indexed_job_ids", return_value={"existing"}),
+            patch.object(job_log_indexer, "_index_documents", side_effect=writes.append),
+        ):
+            self.assertEqual(job_log_indexer.reconcile_terminal_jobs(), 1)
+        self.assertEqual(loaded, ["missing"])
+        self.assertEqual([batch[0].job_id for batch in writes], ["missing", job_log_indexer.SNAPSHOT_JOB_ID])
+        self.assertIn("output-missing", writes[0][0].text)
+
+    def test_index_inspection_failure_does_not_reembed_history(self):
+        sessions = _test_session_factory()
+        with sessions() as db:
+            db.add(Job(job_id="existing", playbook="scan", status="success"))
+            db.commit()
+        with (
+            patch.object(job_log_indexer, "SessionLocal", sessions),
+            patch.object(job_log_indexer, "_embedding_api_configured", return_value=True),
+            patch.object(job_log_indexer, "_connect", side_effect=TimeoutError),
+            patch.object(job_log_indexer, "_index_documents") as write,
+        ):
+            with self.assertRaises(TimeoutError):
+                job_log_indexer.reconcile_terminal_jobs()
+            write.assert_not_called()
+
+    def test_job_writes_leave_segment_sealing_to_milvus(self):
+        collection = MagicMock()
+        with (
+            patch.object(job_log_indexer, "_embed_texts", return_value=[[1.0]]),
+            patch.object(job_log_indexer, "_get_or_create_collection", return_value=collection),
+        ):
+            job_log_indexer._index_documents(job_log_indexer.build_job_documents(
+                Job(job_id="test", playbook="scan", status="success")))
+        collection.upsert.assert_called_once()
+        collection.flush.assert_not_called()
+        collection.load.assert_not_called()
+
     def test_failed_job_is_sent_to_index_with_fleet_snapshot(self):
         self.assert_job_is_indexed("failed")
 

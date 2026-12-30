@@ -4,6 +4,31 @@ These lessons come from source, regression tests, and bounded runtime reviews.
 Their verification levels distinguish synthetic regressions from live evidence.
 Recheck their applicability before using them.
 
+## L010: Check NAT's async worker pool during memory pressure
+
+- With NAT 1.9 and the async endpoints extra, a default FastAPI configuration
+  started eleven Dask processes even before a chat request. In a disposable
+  five-service project on a 2 GB Nano, that startup reached 826 MiB for NAT.
+- Check `general.front_end` in `nat/config.yml`, the actual NAT process tree,
+  OpenAPI readiness and streaming chat. One async job slot plus cleanup in
+  threaded mode ran in a single process and completed mocked streaming chat.
+  `tests/test_nat_config.py` guards the prepared settings.
+- Revisit when NAT, its optional dependencies or use of async job routes
+  changes. These samples do not predict production provider latency.
+
+## L011: Check recent writes when changing Milvus flush behavior
+
+- Forcing a flush on each job created small segments and delayed successive
+  writes. With automatic sealing, the old iterator missed a just-written job
+  in an isolated test. Treating inspection errors as an empty index can also
+  send the entire SQL history through embedding again.
+- `backend/services/job_log_indexer.py` checks first-chunk keys in strongly
+  consistent batches. `tests/test_job_log_indexer.py` covers inspection
+  failure, key batching and snapshot selection. A Milvus 2.4.21 test verified
+  six synthetic jobs and the latest snapshot before and after restart.
+- Revisit if job chunks stop sharing one upsert, their keys change or the
+  storage engine changes. A first-key check cannot verify every chunk.
+
 ## L009: Separate model check exits from service startup errors
 
 - When Make exits after the reranker, check the final failure list and terminal
@@ -36,6 +61,13 @@ Recheck their applicability before using them.
   settings change.
 
 ## L007: Socket existence is not SSH agent readiness
+
+- Check the object type before treating an absent agent as an unlock issue.
+  On the Nano an empty root-owned directory occupied the socket path after
+  reboot. The proxy bind now sets `create_host_path: false`. A missing-source
+  Compose test left the path absent. `scripts/start.sh` handles older empty
+  root-owned directories via `rmdir` and rejects other non-socket objects.
+  See `tests/test_ssh_agent_proxy.py`. Recheck if bind mount ownership changes.
 
 - **Condition/mechanism:** SSH connections and host-key verification succeed,
   but shared-agent identity queries fail across SSH targets. Reachy daemon

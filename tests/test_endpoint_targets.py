@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("target", ["start", "test"])
+@pytest.mark.parametrize("target", ["start", "start-existing", "test"])
 @pytest.mark.parametrize("failed_endpoint", ["", "embeddings", "reranker", "embeddings reranker"])
 def test_endpoint_targets_run_every_check_and_propagate_failure(tmp_path, target, failed_endpoint):
     scripts = tmp_path / "scripts"
@@ -47,9 +47,13 @@ compose() {
     else:
         assert "Failed model checks" not in result.stderr
     ready = "[fleet] Fleet Manager is ready."
-    assert (ready in lines) == (target == "start" and not failed_endpoint)
-    if target == "start":
-        wait = next(line for line in lines if line.startswith("up ") and "--wait " in line)
+    assert (ready in lines) == (target != "test" and not failed_endpoint)
+    if target != "test":
+        starts = [line for line in lines if line.startswith("up ")]
+        assert len(starts) == 2 and "--force-recreate ssh-agent-proxy" in starts[0]
+        flag = "--build" if target == "start" else "--no-build"
+        assert all(flag in line.split() for line in starts)
+        wait = next(line for line in starts if "--wait " in line)
         assert lines.index(wait) < lines.index(probes[0])
         if not failed_endpoint:
             assert lines.index(probes[-1]) < lines.index(ready)

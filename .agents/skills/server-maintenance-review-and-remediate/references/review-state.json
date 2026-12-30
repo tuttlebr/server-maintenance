@@ -9,41 +9,49 @@
     "web": "2026-11-22T17:52:50.546050Z"
   },
   "last_run": {
-    "at": "2026-12-12T15:36:59.705282Z",
-    "starting_head": "d28e6bd7318377d07263d48b858ab7d05daa5003",
+    "at": "2026-12-30T18:00:30.833704Z",
+    "starting_head": "f0d509537885506d6e3377e7be8473f48c77bb7a",
     "branch": "main",
-    "scope": "Startup and model check diagnosis only. Git and service cursors retained.",
+    "scope": "Nano resource usage, Compose startup and job indexing. Compared changed paths since 2296341 and examined relevant code. Cursors retained. Follow-up on the same tree covered agent preparation after reboot and an authorized production startup.",
     "status": "partial",
-    "status_reason": "Milvus lost etcd leases and NAT failed initialization. Both recovered. Original check output and exec events unavailable.",
+    "status_reason": "Startup and targeted live checks passed. Milvus restarted once. Extended operation and fleet performance remain unverified.",
     "dirty_worktree_coverage": {
       "initial": [],
-      "reviewed": "Clean tree at start. Reviewed startup, tests, README and review notes."
+      "reviewed": "Clean tree at start. Reviewed resource changes and focused tests."
     },
     "fixed_findings": [
-      "Make now lists failed checks after running all three."
+      "Limited NAT async worker processes, math threads, RocksMQ cache and container logs. Added startup without builds.",
+      "Avoided loading historical outcomes, re-embedding after failed inspection and forcing per-job Milvus flushes.",
+      "Prevented creation of an agent socket directory by the proxy mount and handled old empty root-owned placeholders."
     ],
     "checks": [
       {
-        "command": "make test before edit and NAT OpenAPI",
+        "command": "Focused backend and startup tests",
         "status": "passed",
-        "result": "Three live checks passed and HTTP 200."
+        "result": "106 backend and 33 startup tests passed. Compose validation with local and example settings, bash syntax, Ruff and quick_validate passed."
       },
       {
-        "command": "pytest tests/test_endpoint_targets.py, bash -n, Compose config, diff check and quick_validate",
+        "command": "Isolated Compose and synthetic readback",
         "status": "passed",
-        "result": "8 passed after six failures before fix."
+        "result": "NAT OpenAPI, mock streaming chat, web UI, health, forwarded test agent, six jobs and newest snapshot with vector search after Milvus restart passed."
+      },
+      {
+        "command": "make prepare, make start-existing, isolated missing-source probe and 39 startup tests",
+        "status": "passed",
+        "result": "Normal startup and three provider probes succeeded. Web root, health, forwarded identity, NAT OpenAPI and both Milvus collections checked after startup."
       }
     ],
     "documentation": [
-      "README troubleshooting and guide validation map."
+      "README Nano guidance, startup, indexing and repository validation map updated."
     ],
     "learning": [
-      "L009 distinguishes terminal checks from server readiness. Existing review workflow sufficient."
+      "L010 and L011 cover NAT workers and Milvus readback. Existing review workflow applies.",
+      "Updated L007 to inspect the socket object type after reboot."
     ],
     "limits": [
-      "Collector required Python 3.12. Branch confirmed separately. Samples capped at 24h, NAT line cap, proxy empty. No stack restart or fleet operations."
+      "Initial collection had no production containers. Branch checked separately. Follow-up used targeted live checks only. One Milvus lease loss, no sustained workload or reboot test."
     ],
-    "evidence_path": "data/skill-reviews/20261212T153446Z-wa19x91m"
+    "evidence_path": "data/skill-reviews/20261230T173532Z-57kabbl2"
   },
   "pending_work": [
     {
@@ -78,9 +86,21 @@
     },
     {
       "id": "STARTUP-MILVUS-LEASE",
-      "summary": "Transient lease loss and NAT restart. Original Make exit unconfirmed. Embedding probe passed after recovery, historical index coverage remains unverified.",
-      "evidence": "data/skill-reviews/20261212T153446Z-wa19x91m/ledger.md",
-      "next_check": "On recurrence capture Make summary and correlate etcd latency and Milvus lease errors with host load."
+      "summary": "Transient lease loss and NAT restart. Original Make exit unconfirmed. Embedding probe passed after recovery, historical index coverage remains unverified. On Dec 30 one Milvus exit followed keepalive failure during high host load and slow etcd fdatasync. Automatic restart restored both collections. All three model checks passed.",
+      "evidence": "data/skill-reviews/20261212T153446Z-wa19x91m/ledger.md; data/skill-reviews/20261230T173532Z-57kabbl2/ledger.md",
+      "next_check": "Compare cold startup disk latency and memory pressure with a staggered service start before changing lease settings."
+    },
+    {
+      "id": "NANO-PRODUCTION-LOAD",
+      "summary": "Production startup passed after a Milvus restart. Both collections loaded. Long-term index growth and working set under normal scans remain unverified.",
+      "evidence": "data/skill-reviews/20261230T173532Z-57kabbl2/ledger.md",
+      "next_check": "Observe memory, swap and disk trends during a normal scan and chat workload."
+    },
+    {
+      "id": "PROMPT-PACKAGE-REMOVALS",
+      "summary": "The current prompt says all required removals block installs. The operation route supports explicit approval of reviewed removals. Unrelated to the resource review.",
+      "evidence": "nat/config.yml and backend/routers/operations.py::_approved_package_plans",
+      "next_check": "Reconcile the prompt with the package preview and approval UI in a dedicated catalog review."
     }
   ],
   "baseline_scope": {

@@ -78,7 +78,7 @@ Discover actual services each time. The current Compose services are:
 | Service | Relevant evidence |
 | --- | --- |
 | `web` | FastAPI, executor lifecycle, SSH/Ansible launch errors, index reconciliation |
-| `nat` | NAT startup/configuration, provider calls, retrieval and streaming errors; no Compose healthcheck currently |
+| `nat` | NAT startup/configuration, threaded async workers, provider calls, retrieval and streaming errors. Verify OpenAPI separately because Compose has no NAT healthcheck. |
 | `ssh-agent-proxy` | Bounded identity query through the forwarded socket; old images only check socket existence and can falsely report healthy |
 | `milvus` | Search/index failures, memory and storage errors |
 | `etcd` | Metadata availability, slow requests and storage warnings |
@@ -88,6 +88,12 @@ ingester. Playbooks, scripts, docs and NAT configuration are mounted. Local code
 and an old image can disagree; a mounted edit can already affect running jobs.
 Keep image IDs/start times with runtime evidence and avoid assuming HEAD is
 deployed. `/api/health` is a shallow application probe.
+
+`make start-existing` uses already-built images for both Compose startup steps.
+It still runs agent preparation, optional inventory sync and model checks.
+Check the web image against source before attributing behavior to local edits.
+Container output rotates at three 5 MB files per service. Milvus defaults to
+warnings, so sparse logs can reflect retention and log level.
 
 The dedicated host SSH agent is not supervised by Compose. Compare host
 `make status` with `get_agent_status()` inside web when all SSH targets fail but
@@ -113,7 +119,7 @@ gates. The baseline is Python 3.12, Node 22, and Rust 1.85 or newer.
 | Python/Ansible behavior | `bash scripts/check-backend.sh` (accepts pytest paths/options; requires Ansible so integration cases cannot silently disappear) |
 | Frontend behavior/build | `npm --prefix frontend test` and `npm --prefix frontend run build` |
 | Rust ingestion | `cargo test --locked --manifest-path tools/dgx-doc-ingester/Cargo.toml`; CI also tests Rust 1.85.0 |
-| Startup checks | `pytest tests/test_endpoint_targets.py` isolates both Make targets. `make test` sends synthetic requests to live providers and summarizes failures. |
+| Startup checks | `pytest tests/test_endpoint_targets.py` isolates start, start-existing and test. `make test` sends synthetic requests to live providers and summarizes failures. |
 | Local aggregate | `make check` runs all-file hooks, backend, frontend tests/build and Rust tests |
 | Changed-file hygiene | `.venv/bin/pre-commit run --files <changed-files>`; include new untracked files explicitly |
 | Push parity | `pre-commit run --all-files --hook-stage pre-push` |

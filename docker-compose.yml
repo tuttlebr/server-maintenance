@@ -1,5 +1,13 @@
+# Rotate container output independently of the durable Fleet activity logs.
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "5m"
+    max-file: "3"
+
 services:
   web:
+    logging: *logging
     build: .
     ports:
       - "${FLEET_PORT:-8080}:8000"
@@ -19,6 +27,10 @@ services:
     env_file:
       - .env
     environment:
+      # The embedding and inference workloads run on remote providers.
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MALLOC_ARENA_MAX: "2"
       SSH_AUTH_SOCK: /run/fleet-agent/agent.sock
       SSH_KNOWN_HOSTS_FILE: /app/data/ssh/known_hosts
       SSH_KNOWN_HOSTS_SEED_FILE: /run/fleet-known-hosts-seed
@@ -50,9 +62,15 @@ services:
       retries: 3
 
   ssh-agent-proxy:
+    logging: *logging
     build: ./ssh-agent-proxy
     volumes:
-      - ${SSH_AUTH_SOCK_PATH:?SSH_AUTH_SOCK_PATH must point to a dedicated SSH agent socket}:/run/host-agent:ro
+      - type: bind
+        source: ${SSH_AUTH_SOCK_PATH:?SSH_AUTH_SOCK_PATH must point to a dedicated SSH agent socket}
+        target: /run/host-agent
+        read_only: true
+        bind:
+          create_host_path: false
       - fleet-ssh-agent:/run/fleet-agent
     restart: always
     read_only: true
@@ -69,6 +87,7 @@ services:
       retries: 3
 
   etcd:
+    logging: *logging
     image: quay.io/coreos/etcd:v3.5.18
     environment:
       ETCD_AUTO_COMPACTION_MODE: revision
@@ -88,9 +107,12 @@ services:
     restart: always
 
   milvus:
+    logging: *logging
     image: milvusdb/milvus:v2.4.21
     command: ["milvus", "run", "standalone"]
     environment:
+      LOG_LEVEL: ${MILVUS_LOG_LEVEL:-warn}
+      ROCKSMQ_LRUCACHERATIO: "${MILVUS_ROCKSMQ_CACHE_RATIO:-0.02}"
       ETCD_ENDPOINTS: etcd:2379
       # Supported by standalone Milvus; all vector data stays in this volume.
       COMMON_STORAGETYPE: local
@@ -111,11 +133,15 @@ services:
       start_period: 90s
     restart: always
   nat:
+    logging: *logging
     build: ./nat
     volumes:
       - ./docs:/app/docs:ro
       - ./nat/config.yml:/app/config.yml:ro
     environment:
+      - OPENBLAS_NUM_THREADS=1
+      - OMP_NUM_THREADS=1
+      - MALLOC_ARENA_MAX=2
       - AI_HELPER_API_KEY=${AI_HELPER_API_KEY:-}
       - AI_HELPER_MODEL=${AI_HELPER_MODEL:-}
       - AI_HELPER_BASE_URL=${AI_HELPER_BASE_URL:-}

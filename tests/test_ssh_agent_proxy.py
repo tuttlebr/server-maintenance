@@ -10,6 +10,49 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_proxy_cannot_create_a_directory_for_a_missing_socket():
+    config = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    mounts = config["services"]["ssh-agent-proxy"]["volumes"]
+    socket = next(m for m in mounts if isinstance(m, dict) and m["target"] == "/run/host-agent")
+    assert socket["type"] == "bind" and socket["read_only"] is True
+    assert socket["bind"]["create_host_path"] is False
+
+
+@pytest.mark.parametrize("kind", ["docker", "user", "nonempty", "file", "symlink"])
+def test_agent_recovers_only_empty_docker_socket_directory(tmp_path, kind):
+    path = tmp_path / "agent.sock"
+    if kind == "file":
+        path.write_text("keep")
+    elif kind == "symlink":
+        path.symlink_to(tmp_path / "missing")
+    else:
+        path.mkdir()
+        if kind == "nonempty":
+            (path / "data").write_text("keep")
+
+    # Simulate ownership without sudo. Stop at the call to start an agent.
+    harness = """
+source "$1" --help >/dev/null
+SSH_DIR="$2"
+SOCKET_PATH="$SSH_DIR/agent.sock"
+AGENT_PID_FILE="$SSH_DIR/agent.pid"
+path_owner() { echo "$OWNER"; }
+ssh-agent() { exit 42; }
+start_agent
+"""
+    result = subprocess.run(
+        ["bash", "-c", harness, "bash", str(ROOT / "scripts/start.sh"), str(tmp_path)],
+        env={**os.environ, "OWNER": "1000" if kind == "user" else "0"},
+        capture_output=True, text=True,
+    )
+    if kind == "docker":
+        assert result.returncode == 42 and not path.exists()
+    else:
+        assert result.returncode == 1 and os.path.lexists(path)
+        if kind == "nonempty":
+            assert (path / "data").read_text() == "keep"
+
+
 @pytest.mark.parametrize(("identities", "status", "delay", "ready"), [
     ("ssh-ed25519 fixture-key fleet\n", 0, 0, True),
     ("", 1, 0, False),  # responsive but empty agent

@@ -33,6 +33,14 @@ class NatConfigTests(unittest.TestCase):
         self.assertEqual(self.config["workflow"]["_type"], "tool_calling_agent")
         self.assertEqual(self.config["llms"]["fleet_llm"]["api_type"], "chat_completion")
 
+    def test_async_job_pool_shares_the_chat_process(self):
+        config = prepare_config(copy.deepcopy(self.config), {})
+        front_end = config["general"]["front_end"]
+        self.assertEqual(front_end["_type"], "fastapi")
+        self.assertEqual(front_end["dask_workers"], "threads")
+        self.assertEqual(front_end["max_running_async_jobs"], 1)
+        self.assertEqual(front_end["dask_threads_per_worker"], 1)
+
     def test_reranking_disabled_without_explicit_endpoint(self):
         config = prepare_config(copy.deepcopy(self.config), {"RERANK_MODEL": "test", "RERANK_API_KEY": "key"})
         for name in ("fleet_docs", "fleet_job_logs"):
